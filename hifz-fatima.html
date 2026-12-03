@@ -317,45 +317,42 @@ $('#retry').onclick = boot;
 
 /* ---------- audio ---------- */
 const audio = new Audio(); audio.preload = 'auto';
-let REC = null; const AUD = {}; let PL = null;
-async function reciters() {
-  if (REC) return REC;
-  const r = { maher: 'ar.mahermuaiqly', dosari: 'everyayah:Yasser_Ad-Dussary_128kbps' };
-  try {
-    const j = await fetchJ(API + 'edition?format=audio');
-    const f = re => (j.data || []).find(e => re.test((e.englishName || '') + ' ' + (e.identifier || '')));
-    const m = f(/muaiqly|mueaqly|muaiqli|maher/i), d = f(/dosar|dossar|dussar|dosary/i);
-    if (m) r.maher = m.identifier; if (d) r.dosari = d.identifier;
-  } catch (e) {}
-  return (REC = r);
-}
-async function audioUrls(s) {
-  const id = (await reciters())[S.reciter === 'dosari' ? 'dosari' : 'maher'], key = id + ':' + s;
-  if (AUD[key]) return AUD[key];
-  if (id.startsWith('everyayah:')) { const f = id.slice(10); AUD[key] = Array.from({ length: CNT[s - 1] }, (_, i) => 'https://everyayah.com/data/' + f + '/' + String(s).padStart(3, '0') + String(i + 1).padStart(3, '0') + '.mp3'); }
-  else { const j = await fetchJ(API + 'surah/' + s + '/' + id); AUD[key] = (j.data.ayahs || []).map(a => a.audio); }
-  return AUD[key];
-}
-const urlsNow = s => { const r = REC && REC[S.reciter === 'dosari' ? 'dosari' : 'maher']; return r ? AUD[r + ':' + s] : null; };
+let PL = null;
+const pad = n => String(n).padStart(3, '0');
+const SRC = {
+  maher: [
+    (s, a, g) => 'https://everyayah.com/data/MaherAlMuaiqly128kbps/' + pad(s) + pad(a) + '.mp3',
+    (s, a, g) => 'https://cdn.islamic.network/quran/audio/128/ar.mahermuaiqly/' + g + '.mp3',
+    (s, a, g) => 'https://cdn.islamic.network/quran/audio/64/ar.mahermuaiqly/' + g + '.mp3',
+    (s, a, g) => 'https://everyayah.com/data/Maher_AlMuaiqly_64kbps/' + pad(s) + pad(a) + '.mp3'],
+  dosari: [
+    (s, a, g) => 'https://everyayah.com/data/Yasser_Ad-Dussary_128kbps/' + pad(s) + pad(a) + '.mp3',
+    (s, a, g) => 'https://cdn.islamic.network/quran/audio/128/ar.yasseraldossari/' + g + '.mp3',
+    (s, a, g) => 'https://cdn.islamic.network/quran/audio/128/ar.yasseraldosari/' + g + '.mp3']
+};
+const rk = () => S.reciter === 'dosari' ? 'dosari' : 'maher';
+let srcOk = {}; try { srcOk = JSON.parse(localStorage.getItem('hifz-audio-src') || '{}'); } catch (e) {}
+const audioUrls = () => Promise.resolve();
 function mark(g) { document.querySelectorAll('.verse.playing').forEach(v => v.classList.remove('playing')); if (g) document.querySelectorAll('.verse[data-g="' + g + '"]').forEach(v => v.classList.add('playing')); }
 function stopAudio() { audio.pause(); const p = PL; PL = null; mark(0); if (p && p.onState) p.onState(false); }
 function playIdx() {
-  const g = PL.gs[PL.i], L = loc(g), u = urlsNow(L.s);
-  if (!u || !u[L.a - 1]) { toast('Audio en cours de chargement, réessaie dans un instant'); audioUrls(L.s).catch(() => {}); stopAudio(); return; }
-  audio.src = u[L.a - 1]; mark(g);
-  const p = audio.play(); if (p && p.catch) p.catch(() => { toast('Lecture impossible'); stopAudio(); });
+  const g = PL.gs[PL.i], L = loc(g), list = SRC[rk()];
+  if (PL.src == null) PL.src = srcOk[rk()] || 0;
+  if (PL.src >= list.length) { toast('Audio indisponible pour ce récitateur pour le moment'); stopAudio(); return; }
+  audio.src = list[PL.src](L.s, L.a, g); mark(g);
+  const p = audio.play(); if (p && p.catch) p.catch(e => { if (e && e.name === 'NotAllowedError') { toast('Touche encore ▶ pour lancer l\'audio'); stopAudio(); } });
 }
-function playList(gs, reps, onState) { stopAudio(); PL = { gs, i: 0, left: reps, onState }; if (onState) onState(true); playIdx(); }
+function playList(gs, reps, onState) { stopAudio(); PL = { gs, i: 0, left: reps, onState, src: null }; if (onState) onState(true); playIdx(); }
+audio.onplaying = () => { if (PL && srcOk[rk()] !== PL.src) { srcOk[rk()] = PL.src; try { localStorage.setItem('hifz-audio-src', JSON.stringify(srcOk)); } catch (e) {} } };
 audio.onended = () => { if (!PL) return; PL.i++; if (PL.i >= PL.gs.length) { PL.i = 0; PL.left--; if (PL.left <= 0) { stopAudio(); return; } } playIdx(); };
-audio.onerror = () => { if (PL) { toast('Audio indisponible pour ce récitateur'); stopAudio(); } };
+audio.onerror = () => { if (!PL) return; PL.src++; if (srcOk[rk()] != null && srcOk[rk()] === PL.src - 1) { delete srcOk[rk()]; } playIdx(); };
 function player(gs) {
-  const s = loc(gs[0]).s; audioUrls(s).catch(() => {});
   const box = el('div', 'player'), top = el('div', 'row'), play = el('button', 'btn', '▶  Écouter'), reps = el('div', 'lv'), rc = el('div', 'lv');
   let n = S.loop || 3;
   const set = on => { play.textContent = on ? '■  Arrêter' : '▶  Écouter'; };
   play.onclick = () => { if (PL) { stopAudio(); return; } playList(gs, n === 0 ? Infinity : n, set); };
   [[1, '1×'], [3, '3×'], [5, '5×'], [10, '10×'], [0, '∞']].forEach(([v, t]) => { const b = el('button', 'chip' + (n === v ? ' on' : ''), t); b.onclick = () => { n = v; S.loop = v; save(); reps.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); }; reps.append(b); });
-  [['maher', 'Maher Al-Muaiqly'], ['dosari', 'Yasser Al-Dosari']].forEach(([v, t]) => { const b = el('button', 'chip' + ((S.reciter || 'maher') === v ? ' on' : ''), t); b.onclick = () => { stopAudio(); S.reciter = v; save(); audioUrls(s).catch(() => {}); rc.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); }; rc.append(b); });
+  [['maher', 'Maher Al-Muaiqly'], ['dosari', 'Yasser Al-Dosari']].forEach(([v, t]) => { const b = el('button', 'chip' + ((S.reciter || 'maher') === v ? ' on' : ''), t); b.onclick = () => { stopAudio(); S.reciter = v; save(); rc.querySelectorAll('.chip').forEach(x => x.classList.toggle('on', x === b)); }; rc.append(b); });
   top.append(play); box.append(rc, top, el('p', 'note', 'Répéter la lecture :'), reps);
   return box;
 }
